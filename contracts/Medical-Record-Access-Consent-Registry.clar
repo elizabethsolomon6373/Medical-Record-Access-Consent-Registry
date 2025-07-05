@@ -5,6 +5,9 @@
 (define-constant ERR_EXPIRED (err u103))
 (define-constant ERR_INVALID_DURATION (err u104))
 (define-constant ERR_SELF_ACCESS (err u105))
+(define-constant ERR_NOT_EMERGENCY_RESPONDER (err u106))
+(define-constant ERR_EMERGENCY_EXPIRED (err u107))
+(define-constant ERR_EMERGENCY_ALREADY_ACTIVE (err u108))
 
 (define-map patients
   { patient: principal }
@@ -212,4 +215,111 @@
 
 (define-read-only (get-contract-owner)
   CONTRACT_OWNER
+)
+
+(define-map emergency-responders
+  { responder: principal }
+  {
+    organization: (string-ascii 100),
+    badge-id: (string-ascii 50),
+    registered-at: uint,
+    verified: bool,
+    active: bool
+  }
+)
+
+(define-map emergency-access
+  { patient: principal, responder: principal }
+  {
+    activated-at: uint,
+    expires-at: uint,
+    reason: (string-ascii 200),
+    active: bool
+  }
+)
+
+(define-public (register-emergency-responder (organization (string-ascii 100)) (badge-id (string-ascii 50)))
+  (let ((responder tx-sender))
+    (asserts! (is-none (map-get? emergency-responders { responder: responder })) ERR_ALREADY_EXISTS)
+    (ok (map-set emergency-responders
+      { responder: responder }
+      {
+        organization: organization,
+        badge-id: badge-id,
+        registered-at: stacks-block-height,
+        verified: false,
+        active: true
+      }
+    ))
+  )
+)
+
+(define-public (verify-emergency-responder (responder principal))
+  (let ((responder-data (unwrap! (map-get? emergency-responders { responder: responder }) ERR_NOT_FOUND)))
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
+    (ok (map-set emergency-responders
+      { responder: responder }
+      (merge responder-data { verified: true })
+    ))
+  )
+)
+
+(define-public (activate-emergency-access (patient principal) (reason (string-ascii 200)))
+  (let (
+    (responder tx-sender)
+    (responder-data (unwrap! (map-get? emergency-responders { responder: responder }) ERR_NOT_EMERGENCY_RESPONDER))
+    (existing-access (map-get? emergency-access { patient: patient, responder: responder }))
+  )
+    (asserts! (get verified responder-data) ERR_UNAUTHORIZED)
+    (asserts! (get active responder-data) ERR_UNAUTHORIZED)
+    (asserts! (match existing-access access (not (get active access)) true) ERR_EMERGENCY_ALREADY_ACTIVE)
+    
+    (map-set emergency-access
+      { patient: patient, responder: responder }
+      {
+        activated-at: stacks-block-height,
+        expires-at: (+ stacks-block-height u72),
+        reason: reason,
+        active: true
+      }
+    )
+    
+    (log-access-event patient responder "EMERGENCY_ACTIVATED")
+  )
+)
+
+(define-public (emergency-access-medical-record (patient principal))
+  (let (
+    (responder tx-sender)
+    (emergency-permission (unwrap! (map-get? emergency-access { patient: patient, responder: responder }) ERR_NOT_FOUND))
+  )
+    (asserts! (get active emergency-permission) ERR_UNAUTHORIZED)
+    (asserts! (< stacks-block-height (get expires-at emergency-permission)) ERR_EMERGENCY_EXPIRED)
+    
+    (unwrap! (log-access-event patient responder "EMERGENCY_ACCESSED") ERR_NOT_FOUND)
+    (ok {
+      activated-at: (get activated-at emergency-permission),
+      expires-at: (get expires-at emergency-permission),
+      reason: (get reason emergency-permission),
+      access-type: "EMERGENCY"
+    })
+  )
+)
+
+(define-read-only (get-emergency-responder-info (responder principal))
+  (map-get? emergency-responders { responder: responder })
+)
+
+(define-read-only (get-emergency-access-info (patient principal) (responder principal))
+  (map-get? emergency-access { patient: patient, responder: responder })
+)
+
+(define-read-only (check-emergency-access-validity (patient principal) (responder principal))
+  (match (map-get? emergency-access { patient: patient, responder: responder })
+    permission (and 
+      (get active permission)
+      (< stacks-block-height (get expires-at permission))
+    )
+    false
+  )
 )

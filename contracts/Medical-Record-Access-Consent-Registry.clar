@@ -9,6 +9,9 @@
 (define-constant ERR_EMERGENCY_EXPIRED (err u107))
 (define-constant ERR_EMERGENCY_ALREADY_ACTIVE (err u108))
 
+(define-constant ERR_PREFERENCE_NOT_FOUND (err u109))
+(define-constant ERR_INVALID_PREFERENCE (err u110))
+
 (define-map patients
   { patient: principal }
   {
@@ -321,5 +324,111 @@
       (< stacks-block-height (get expires-at permission))
     )
     false
+  )
+)
+
+
+(define-map patient-privacy-preferences
+  { patient: principal }
+  {
+    default-access-level: (string-ascii 20),
+    min-access-duration: uint,
+    max-access-duration: uint,
+    auto-approve-emergencies: bool,
+    require-reason: bool,
+    data-sharing-consent: bool,
+    notification-preference: (string-ascii 20),
+    created-at: uint,
+    updated-at: uint
+  }
+)
+
+(define-map privacy-templates
+  { template-id: uint }
+  {
+    name: (string-ascii 50),
+    description: (string-ascii 200),
+    default-access-level: (string-ascii 20),
+    min-duration: uint,
+    max-duration: uint,
+    auto-emergencies: bool,
+    require-reason: bool,
+    created-by: principal
+  }
+)
+
+(define-data-var template-counter uint u0)
+
+(define-public (set-privacy-preferences 
+  (default-access-level (string-ascii 20))
+  (min-duration uint)
+  (max-duration uint)
+  (auto-approve-emergencies bool)
+  (require-reason bool)
+  (data-sharing-consent bool)
+  (notification-preference (string-ascii 20)))
+  (let ((patient tx-sender))
+    (asserts! (is-some (map-get? patients { patient: patient })) ERR_NOT_FOUND)
+    (asserts! (and (> min-duration u0) (<= max-duration u8760) (>= max-duration min-duration)) ERR_INVALID_PREFERENCE)
+    (ok (map-set patient-privacy-preferences
+      { patient: patient }
+      {
+        default-access-level: default-access-level,
+        min-access-duration: min-duration,
+        max-access-duration: max-duration,
+        auto-approve-emergencies: auto-approve-emergencies,
+        require-reason: require-reason,
+        data-sharing-consent: data-sharing-consent,
+        notification-preference: notification-preference,
+        created-at: stacks-block-height,
+        updated-at: stacks-block-height
+      }
+    ))
+  )
+)
+
+(define-public (create-privacy-template
+  (name (string-ascii 50))
+  (description (string-ascii 200))
+  (default-access-level (string-ascii 20))
+  (min-duration uint)
+  (max-duration uint)
+  (auto-emergencies bool)
+  (require-reason bool))
+  (let ((template-id (var-get template-counter)))
+    (asserts! (and (> min-duration u0) (<= max-duration u8760) (>= max-duration min-duration)) ERR_INVALID_PREFERENCE)
+    (map-set privacy-templates
+      { template-id: template-id }
+      {
+        name: name,
+        description: description,
+        default-access-level: default-access-level,
+        min-duration: min-duration,
+        max-duration: max-duration,
+        auto-emergencies: auto-emergencies,
+        require-reason: require-reason,
+        created-by: tx-sender
+      }
+    )
+    (var-set template-counter (+ template-id u1))
+    (ok template-id)
+  )
+)
+
+(define-read-only (get-patient-privacy-preferences (patient principal))
+  (map-get? patient-privacy-preferences { patient: patient })
+)
+
+(define-read-only (get-privacy-template (template-id uint))
+  (map-get? privacy-templates { template-id: template-id })
+)
+
+(define-read-only (check-access-compliance (patient principal) (requested-duration uint) (access-level (string-ascii 20)))
+  (match (map-get? patient-privacy-preferences { patient: patient })
+    preferences (and
+      (>= requested-duration (get min-access-duration preferences))
+      (<= requested-duration (get max-access-duration preferences))
+    )
+    true
   )
 )

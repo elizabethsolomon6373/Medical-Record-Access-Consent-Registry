@@ -9,6 +9,11 @@ requirements = []
 path = 'contracts/Medical-Record-Access-Consent-Registry.clar'
 clarity_version = 3
 epoch = 3.1
+
+[contracts.trust-score-feature]
+path = 'contracts/trust-score-feature.clar'
+clarity_version = 3
+epoch = 3.1
 [repl.analysis]
 passes = ['check_checker']
 
